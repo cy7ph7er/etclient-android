@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <linearGradient id="ofgTop" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#e5e5e5" stop-opacity="0.92" />
+      <stop offset="52%" stop-color="#525252" />
+      <stop offset="100%" stop-color="#1a1a1a" />
+    </linearGradient>
+    <linearGradient id="ofgLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2e2e2e" />
+      <stop offset="100%" stop-color="#050505" />
+    </linearGradient>
+    <linearGradient id="ofgRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#a3a3a3" stop-opacity="0.82" />
+      <stop offset="52%" stop-color="#262626" />
+      <stop offset="100%" stop-color="#0a0a0a" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(54 54) scale(0.76) translate(-54 -52)">
+    <polygon points="54,18 84,35 54,52 24,35" fill="url(#ofgTop)" stroke="#ffffff" stroke-opacity="0.62" stroke-width="1.5" stroke-linejoin="round" />
+    <polygon points="24,35 54,52 54,86 24,69" fill="url(#ofgLeft)" stroke="#d4d4d4" stroke-opacity="0.34" stroke-width="1.4" stroke-linejoin="round" />
+    <polygon points="84,35 54,52 54,86 84,69" fill="url(#ofgRight)" stroke="#f5f5f5" stroke-opacity="0.44" stroke-width="1.4" stroke-linejoin="round" />
+    <polygon points="54,28 72,38.5 54,49 36,38.5" fill="#ffffff" fill-opacity="0.24" />
+    <path d="M54 52 L54 86" stroke="#ffffff" stroke-opacity="0.64" stroke-width="1.5" />
+    <path d="M38 60 L47 65" stroke="#ffffff" stroke-opacity="0.52" stroke-width="2.4" stroke-linecap="round" />
+    <path d="M70 60 L61 65" stroke="#ffffff" stroke-opacity="0.66" stroke-width="2.4" stroke-linecap="round" />
+  </g>
+</svg>
