@@ -88,10 +88,15 @@ class SecureVaultPlugin : Plugin() {
         }
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putString(PREF_TOKEN_BLOB, encrypt(token)).apply()
+            val encrypted = encrypt(token)
+            val ok = prefs.edit().putString(PREF_TOKEN_BLOB, encrypted).commit()
+            if (!ok) {
+                call.reject("Android SharedPreferences failed to commit encrypted token.")
+                return
+            }
             call.resolve()
         } catch (e: Exception) {
-            call.reject("Failed to encrypt token in Android Keystore.", e)
+            call.reject("Failed to encrypt token in Android Keystore: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 
@@ -112,7 +117,7 @@ class SecureVaultPlugin : Plugin() {
     @PluginMethod
     fun clearToken(call: PluginCall) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().remove(PREF_TOKEN_BLOB).apply()
+        prefs.edit().remove(PREF_TOKEN_BLOB).commit()
         call.resolve()
     }
 

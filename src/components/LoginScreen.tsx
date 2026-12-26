@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -16,6 +16,8 @@ import { resolveInstituteApiOrigin, validateEtlabHttpsUrl } from '../config/secu
 import type { Institute } from '../types/etlab';
 
 interface LoginScreenProps {
+  pickerOpen: boolean;
+  onPickerOpenChange: (open: boolean) => void;
   onAuthenticated: (payload: {
     token: string;
     institute: Institute;
@@ -23,16 +25,19 @@ interface LoginScreenProps {
     studentName?: string;
     studentPhoto?: string;
     apiOrigin: string;
-  }) => void;
+  }) => Promise<void>;
 }
 
-export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
+export function LoginScreen({
+  pickerOpen,
+  onPickerOpenChange,
+  onAuthenticated,
+}: LoginScreenProps) {
   const [institutes, setInstitutes] = useState<Institute[]>(
     () => AppPrefs.getInstitutesCache()?.data || []
   );
   const [dirLoading, setDirLoading] = useState(false);
   const [dirError, setDirError] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   const [selectedCollege, setSelectedCollege] = useState<Institute | null>(
@@ -43,6 +48,9 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const isSubmittingRef = useRef(false);
+  const userInputRef = useRef<HTMLInputElement | null>(null);
+  const passInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDirectory = async (force = false) => {
     setDirLoading(true);
@@ -80,18 +88,25 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
     });
   }, [institutes, searchQuery]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    e.stopPropagation();
+    if (isSubmittingRef.current) return;
+
     setFormError(null);
+    // Read DOM input values as fallback if Android autofill populated fields without firing onChange
+    const effectiveUserId = (userId || userInputRef.current?.value || '').trim();
+    const effectivePassword = password || passInputRef.current?.value || '';
+
     if (!selectedCollege) {
       setFormError('Please select your college first.');
       return;
     }
-    if (!userId.trim()) {
+    if (!effectiveUserId) {
       setFormError('Please enter your User ID.');
       return;
     }
-    if (!password) {
+    if (!effectivePassword) {
       setFormError('Please enter your Password.');
       return;
     }
@@ -103,15 +118,16 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
       return;
     }
 
+    isSubmittingRef.current = true;
     setSubmitting(true);
     try {
-      const res = await etlabApi.login(selectedCollege, userId, password);
+      const res = await etlabApi.login(selectedCollege, effectiveUserId, effectivePassword);
       AppPrefs.setSelectedInstitute(selectedCollege);
-      setPassword('');
-      onAuthenticated({
+      // Do NOT clear userId or password until Keystore save & transition to Home succeed.
+      await onAuthenticated({
         token: res.token,
         institute: selectedCollege,
-        username: userId.trim(),
+        username: effectiveUserId,
         studentName: res.studentName,
         studentPhoto: res.studentPhoto,
         apiOrigin: res.apiOrigin,
@@ -121,13 +137,14 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
         err instanceof Error ? err.message : 'Sign in failed. Please check your credentials.'
       );
     } finally {
+      isSubmittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   return (
     <div className="auth-screen">
-      <div className="glass-card auth-card card-tone--violet-magenta glass-card--hero">
+      <div className="glass-card auth-card login-glass-card">
         <div className="auth-brand">
           <BrandLogo size={68} />
           <h1 className="title-xl">Unofficial EtLab</h1>
@@ -144,7 +161,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
               id="college-picker-btn"
               type="button"
               className="select-trigger"
-              onClick={() => setPickerOpen(true)}
+              onClick={() => onPickerOpenChange(true)}
             >
               <span
                 className="select-trigger__text"
@@ -166,7 +183,9 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
               User ID
             </label>
             <input
+              ref={userInputRef}
               id="login-userid"
+              name="username"
               className="input"
               type="text"
               autoComplete="username"
@@ -186,7 +205,9 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
             </label>
             <div className="field__control">
               <input
+                ref={passInputRef}
                 id="login-password"
+                name="password"
                 className="input input--with-icon"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
@@ -231,7 +252,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
           aria-modal="true"
           aria-label="Select College"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setPickerOpen(false);
+            if (e.target === e.currentTarget) onPickerOpenChange(false);
           }}
         >
           <div className="modal-card modal-card--sheet">
@@ -258,7 +279,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
                   type="button"
                   className="icon-btn"
                   aria-label="Close picker"
-                  onClick={() => setPickerOpen(false)}
+                  onClick={() => onPickerOpenChange(false)}
                 >
                   <X size={18} />
                 </button>
@@ -298,7 +319,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
                     className={`college-option${selected ? ' is-selected' : ''}`}
                     onClick={() => {
                       setSelectedCollege(item);
-                      setPickerOpen(false);
+                      onPickerOpenChange(false);
                       setSearchQuery('');
                       setFormError(null);
                     }}

@@ -151,6 +151,17 @@ function extractApiError(data: unknown, status: number): string {
   return `Server returned HTTP ${status}`;
 }
 
+function parseJsonIfString(val: unknown): unknown {
+  if (typeof val !== 'string') return val;
+  const trimmed = val.trim();
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return val;
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    return val;
+  }
+}
+
 export class EtlabApiClient {
   private token: string | null = null;
   private instituteId = '';
@@ -243,7 +254,7 @@ export class EtlabApiClient {
       });
       result = {
         status: response.status,
-        data: response.data,
+        data: parseJsonIfString(response.data),
         headers: normalizeHeaders(response.headers),
       };
     } else {
@@ -297,7 +308,8 @@ export class EtlabApiClient {
     method: 'GET' | 'POST' = 'GET',
     params?: Record<string, string | number | undefined>,
     body?: Record<string, unknown>,
-    skipAuth = false
+    skipAuth = false,
+    allowSessionExpire = false
   ): Promise<unknown> {
     if (isPaymentBlocked(path)) {
       this.onPaymentBlocked?.();
@@ -313,10 +325,15 @@ export class EtlabApiClient {
     }
     const res = await this.rawRequest(url.toString(), method, { body, skipAuth });
     if (res.status === 401 && !skipAuth) {
-      this.onSessionExpired?.();
-      throw new SessionExpiredError();
+      // Only core identity endpoints (/profile) should terminate the whole session on 401.
+      // College-restricted secondary modules returning 401/403 should simply hide cleanly.
+      if (allowSessionExpire) {
+        this.onSessionExpired?.();
+        throw new SessionExpiredError();
+      }
+      throw new UnsupportedModuleError();
     }
-    if (isUnsupportedStatus(res.status)) {
+    if (isUnsupportedStatus(res.status) || res.status === 403) {
       throw new UnsupportedModuleError();
     }
     if (isOutage(res.status, res.headers)) {
@@ -514,7 +531,7 @@ export class EtlabApiClient {
 
   async getProfile(forceRefresh = false): Promise<{ data: StudentProfile; updatedAt: number }> {
     return this.cachedRead('profile', 5 * 60 * 1000, forceRefresh, async () => {
-      const raw = asRecord(await this.requestJson('/profile'));
+      const raw = asRecord(await this.requestJson('/profile', 'GET', undefined, undefined, false, true));
       const src = Object.keys(asRecord(raw.student)).length > 0 ? asRecord(raw.student) : raw;
       const att = asRecord(raw.attendance || src.attendance);
       const advisor = asRecord(raw.staff_advisor || src.staff_advisor || raw.advisor);

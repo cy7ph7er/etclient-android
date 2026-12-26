@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { RefreshCw } from 'lucide-react';
 import { LiquidBottomNav, NAV_ITEMS } from './components/LiquidBottomNav';
@@ -69,8 +70,16 @@ export function App() {
   const [swipeDx, setSwipeDx] = useState(0);
   const [swipeProgress, setSwipeProgress] = useState<number | null>(null);
   const [isSwipingContent, setIsSwipingContent] = useState(false);
-  const [academicsSub, setAcademicsSub] = useState<AcademicsSection | undefined>(undefined);
+  const [attendanceSub, setAttendanceSub] = useState<'subjects' | 'calendar' | 'duty'>('subjects');
+  const [academicsSub, setAcademicsSub] = useState<AcademicsSection>('results');
   const [moreSub, setMoreSub] = useState<MoreSection>('menu');
+  const moreHistoryRef = useRef<MoreSection[]>([]);
+  const [collegePickerOpen, setCollegePickerOpen] = useState(false);
+
+  // Tab history stack & double-back exit tracking
+  const tabHistoryRef = useRef<TabId[]>([]);
+  const lastExitPressRef = useRef(0);
+  const backHandlerRef = useRef<() => void>(() => {});
 
   // Modals & transient messages
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -235,8 +244,13 @@ export function App() {
     DataCache.clearForSignOut();
     setSession(null);
     resetAcademicState();
+    tabHistoryRef.current = [];
     setTab('home');
+    setAttendanceSub('subjects');
+    setAcademicsSub('results');
     setMoreSub('menu');
+    moreHistoryRef.current = [];
+    setCollegePickerOpen(false);
     setGate(AppPrefs.isNoticeAccepted() ? 'login' : 'notice');
     showToast('Signed out and cleared local session.');
   }, [resetAcademicState, showToast]);
@@ -470,8 +484,24 @@ export function App() {
     studentName?: string;
     studentPhoto?: string;
     apiOrigin: string;
-  }) => {
-    await SecureVault.setToken(payload.token);
+  }): Promise<void> => {
+    if (!payload.token || !payload.token.trim()) {
+      throw new Error('EtLab did not return a valid session token.');
+    }
+
+    // Persist AND verify encrypted token inside Android Keystore before leaving Login.
+    // If Keystore throws or returns null, throw so LoginScreen keeps fields & displays the error.
+    try {
+      await SecureVault.setToken(payload.token);
+      const verified = await SecureVault.getToken();
+      if (!verified) {
+        throw new Error('Encrypted session storage returned empty after saving token.');
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(`Could not save session securely: ${detail}`);
+    }
+
     const portalOrigin =
       payload.institute.domains.find((d) => d.endsWith('.etlab.in') || d.endsWith('.etlab.app'))
         ? `https://${payload.institute.domains.find((d) => d.endsWith('.etlab.in') || d.endsWith('.etlab.app'))}`
@@ -497,8 +527,13 @@ export function App() {
       onSessionExpired: handleSessionExpired,
       onPaymentBlocked: () => setPaymentModalOpen(true),
     });
+    tabHistoryRef.current = [];
     setSession(meta);
     setTab('home');
+    setAttendanceSub('subjects');
+    setAcademicsSub('results');
+    setMoreSub('menu');
+    moreHistoryRef.current = [];
     setGate('ready');
     void loadAllData(true);
   };
@@ -613,27 +648,145 @@ export function App() {
   };
 
   const switchTab = useCallback(
-    (targetTab: TabId) => {
+    (targetTab: TabId, recordHistory = true) => {
       if (targetTab === tab) return;
+      if (recordHistory) {
+        const stack = tabHistoryRef.current;
+        if (stack[stack.length - 1] !== tab) {
+          tabHistoryRef.current = [...stack.slice(-15), tab];
+        }
+      }
       const prevIdx = NAV_ITEMS.findIndex((i) => i.id === tab);
       const nextIdx = NAV_ITEMS.findIndex((i) => i.id === targetTab);
       setSlideDir(nextIdx >= prevIdx ? 'right' : 'left');
       setTab(targetTab);
-      if (targetTab === 'more') setMoreSub('menu');
+      if (targetTab === 'more') {
+        setMoreSub('menu');
+        moreHistoryRef.current = [];
+      }
     },
     [tab]
   );
 
+  const navigateMoreSection = useCallback(
+    (next: MoreSection) => {
+      if (next === moreSub) return;
+      if (next === 'menu') {
+        moreHistoryRef.current = [];
+        setMoreSub('menu');
+        return;
+      }
+      moreHistoryRef.current = [...moreHistoryRef.current.slice(-10), moreSub];
+      setMoreSub(next);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [moreSub]
+  );
+
+  const goBackMoreSection = useCallback(() => {
+    const stack = moreHistoryRef.current;
+    if (stack.length === 0) {
+      setMoreSub('menu');
+    } else {
+      const previous = stack[stack.length - 1];
+      moreHistoryRef.current = stack.slice(0, -1);
+      setMoreSub(previous);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleNavigate = (targetTab: TabId, sub?: string) => {
-    switchTab(targetTab);
+    switchTab(targetTab, true);
     if (targetTab === 'academics' && sub) {
       setAcademicsSub(sub as AcademicsSection);
     }
     if (targetTab === 'more') {
-      setMoreSub((sub as MoreSection) || 'menu');
+      const targetSub = (sub as MoreSection) || 'menu';
+      setMoreSub(targetSub);
+      moreHistoryRef.current = targetSub === 'menu' ? [] : ['menu'];
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Keep latest Back-button handler in a ref so only ONE native listener is registered.
+  backHandlerRef.current = () => {
+    // 1. Open modals / overlays / college picker bottom sheet
+    if (paymentModalOpen) {
+      setPaymentModalOpen(false);
+      return;
+    }
+    if (pendingSurveyLaunch) {
+      setPendingSurveyLaunch(null);
+      return;
+    }
+    if (collegePickerOpen) {
+      setCollegePickerOpen(false);
+      return;
+    }
+
+    if (gate === 'ready') {
+      // 2. Sub-sections inside active tab
+      if (tab === 'more' && moreSub !== 'menu') {
+        goBackMoreSection();
+        return;
+      }
+      if (tab === 'academics' && academicsSub !== 'results') {
+        setAcademicsSub('results');
+        return;
+      }
+      if (tab === 'attendance' && attendanceSub !== 'subjects') {
+        setAttendanceSub('subjects');
+        return;
+      }
+
+      // 3. Tab history stack pop (updates water droplet smoothly)
+      const stack = tabHistoryRef.current;
+      if (stack.length > 0) {
+        const previousTab = stack[stack.length - 1];
+        tabHistoryRef.current = stack.slice(0, -1);
+        switchTab(previousTab, false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // 4. Fallback: non-Home tab with empty history -> Home
+      if (tab !== 'home') {
+        switchTab('home', false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+
+    // 5. On Home (or root auth gate) with empty history -> double-press within 2s to exit
+    const nowMs = Date.now();
+    if (nowMs - lastExitPressRef.current < 2000) {
+      void CapacitorApp.exitApp();
+      return;
+    }
+    lastExitPressRef.current = nowMs;
+    showToast('Press back again to exit');
+  };
+
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== 'android') return;
+    let disposed = false;
+    let removeFn: (() => Promise<void>) | null = null;
+
+    void CapacitorApp.addListener('backButton', () => {
+      backHandlerRef.current();
+    }).then((handle) => {
+      if (disposed) {
+        void handle.remove();
+      } else {
+        removeFn = () => handle.remove();
+      }
+    });
+
+    return () => {
+      disposed = true;
+      if (removeFn) void removeFn();
+    };
+  }, []);
 
   const onTouchStart = (e: React.TouchEvent) => {
     if (window.scrollY <= 4) {
@@ -664,7 +817,13 @@ export function App() {
   }
 
   if (gate === 'login' || !session) {
-    return <LoginScreen onAuthenticated={(p) => void handleAuthenticated(p)} />;
+    return (
+      <LoginScreen
+        pickerOpen={collegePickerOpen}
+        onPickerOpenChange={setCollegePickerOpen}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
   }
 
   if (gate === 'locked') {
@@ -835,6 +994,8 @@ export function App() {
 
         {tab === 'attendance' && (
           <AttendanceView
+            subView={attendanceSub}
+            onChangeSubView={setAttendanceSub}
             subjects={attendance}
             dutyLeaves={dutyLeaves}
             dayRecords={dayRecords}
@@ -857,7 +1018,8 @@ export function App() {
 
         {tab === 'academics' && (
           <AcademicsView
-            initialSection={academicsSub}
+            section={academicsSub}
+            onChangeSection={setAcademicsSub}
             results={results}
             resultsUnsupported={resultsUnsupported}
             onSelectResultSem={(pos) => void handleSelectResultSem(pos)}
@@ -879,8 +1041,9 @@ export function App() {
 
         {tab === 'more' && (
           <MoreView
-            key={moreSub}
-            initialSection={moreSub}
+            section={moreSub}
+            onChangeSection={navigateMoreSection}
+            onBackSection={goBackMoreSection}
             profile={profile}
             teachers={teachers}
             session={session}

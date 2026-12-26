@@ -21,7 +21,8 @@ import type {
 } from '../types/etlab';
 
 interface AcademicsViewProps {
-  initialSection?: AcademicsSection;
+  section?: AcademicsSection;
+  onChangeSection?: (next: AcademicsSection) => void;
   results: UniversityResultsData | null;
   resultsUnsupported: boolean;
   onSelectResultSem?: (semPos: number) => void;
@@ -41,7 +42,8 @@ interface AcademicsViewProps {
 }
 
 export function AcademicsView({
-  initialSection,
+  section: controlledSection,
+  onChangeSection,
   results,
   resultsUnsupported,
   onSelectResultSem,
@@ -82,19 +84,19 @@ export function AcademicsView({
     hallTickets.length,
   ]);
 
-  const [section, setSection] = useState<AcademicsSection>(
-    initialSection || sections[0]?.id || 'results'
+  const [localSection, setLocalSection] = useState<AcademicsSection>(
+    controlledSection || sections[0]?.id || 'results'
   );
-
-  useEffect(() => {
-    if (initialSection && sections.some((s) => s.id === initialSection)) {
-      setSection(initialSection);
-    }
-  }, [initialSection, sections]);
+  const section = controlledSection ?? localSection;
+  const setSection = (next: AcademicsSection) => {
+    setLocalSection(next);
+    onChangeSection?.(next);
+  };
 
   useEffect(() => {
     if (sections.length > 0 && !sections.some((s) => s.id === section)) {
-      setSection(sections[0].id);
+      setLocalSection(sections[0].id);
+      onChangeSection?.(sections[0].id);
     }
   }, [sections, section]);
 

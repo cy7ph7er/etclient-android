@@ -9,7 +9,11 @@ import type {
   SubjectAttendance,
 } from '../types/etlab';
 
+type SubView = 'subjects' | 'calendar' | 'duty';
+
 interface AttendanceViewProps {
+  subView?: SubView;
+  onChangeSubView?: (next: SubView) => void;
   subjects: SubjectAttendance[];
   dutyLeaves: DutyLeaveData | null;
   dayRecords: Record<string, AttendanceDayRecord[]>;
@@ -20,9 +24,9 @@ interface AttendanceViewProps {
   unsupported: boolean;
 }
 
-type SubView = 'subjects' | 'calendar' | 'duty';
-
 export function AttendanceView({
+  subView: controlledSubView,
+  onChangeSubView,
   subjects,
   dutyLeaves,
   dayRecords,
@@ -32,7 +36,12 @@ export function AttendanceView({
   loading,
   unsupported,
 }: AttendanceViewProps) {
-  const [subView, setSubView] = useState<SubView>('subjects');
+  const [localSubView, setLocalSubView] = useState<SubView>('subjects');
+  const subView = controlledSubView ?? localSubView;
+  const setSubView = (next: SubView) => {
+    setLocalSubView(next);
+    onChangeSubView?.(next);
+  };
   const [whatIfMap, setWhatIfMap] = useState<Record<string, { attend: number; miss: number }>>({});
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 

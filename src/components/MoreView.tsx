@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   Award,
   Bell,
@@ -35,7 +34,9 @@ import type {
 } from '../types/etlab';
 
 interface MoreViewProps {
-  initialSection?: MoreSection;
+  section: MoreSection;
+  onChangeSection: (next: MoreSection) => void;
+  onBackSection: () => void;
   profile: StudentProfile | null;
   teachers: TeacherItem[];
   session: SessionMeta;
@@ -64,7 +65,9 @@ interface MoreViewProps {
 }
 
 export function MoreView({
-  initialSection = 'menu',
+  section,
+  onChangeSection,
+  onBackSection,
   profile,
   teachers,
   session,
@@ -86,7 +89,7 @@ export function MoreView({
   onOpenSafeLink,
   onPaymentBlocked,
 }: MoreViewProps) {
-  const [section, setSection] = useState<MoreSection>(initialSection);
+  const setSection = onChangeSection;
 
   const hasRequests = Boolean(
     requests &&
@@ -129,8 +132,8 @@ export function MoreView({
           <button
             type="button"
             className="icon-btn"
-            aria-label="Back to More menu"
-            onClick={() => setSection('menu')}
+            aria-label="Back"
+            onClick={onBackSection}
           >
             <ChevronLeft size={20} />
           </button>
