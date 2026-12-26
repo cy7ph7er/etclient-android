@@ -12,6 +12,7 @@ import { TimetableView } from './components/TimetableView';
 import { AcademicsView } from './components/AcademicsView';
 import { MoreView } from './components/MoreView';
 import { BrandLogo } from './components/BrandLogo';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   PaymentBlockedModal,
   SurveyQuickFillDisclaimerModal,
@@ -80,6 +81,7 @@ export function App() {
   const tabHistoryRef = useRef<TabId[]>([]);
   const lastExitPressRef = useRef(0);
   const backHandlerRef = useRef<() => void>(() => {});
+  const loadedCalendarMonthsRef = useRef<Set<string>>(new Set());
 
   // Modals & transient messages
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -211,6 +213,7 @@ export function App() {
     setAttUnsupported(false);
     setDutyLeaves(null);
     setDayRecords({});
+    loadedCalendarMonthsRef.current.clear();
     setTimetable([]);
     setTtUnsupported(false);
     setResults(null);
@@ -262,6 +265,9 @@ export function App() {
 
   const loadAllData = useCallback(async (forceRefresh = false) => {
     setLoading(true);
+    if (forceRefresh) {
+      loadedCalendarMonthsRef.current.clear();
+    }
     try {
       const profileRes = await etlabApi.getProfile(forceRefresh).catch((err) => {
         if (err instanceof SessionExpiredError || err instanceof PaymentBlockedError) throw err;
@@ -398,25 +404,29 @@ export function App() {
   }, [handleSessionExpired, showToast]);
 
   const loadCalendarMonth = useCallback(
-    async (year: number, month: number) => {
+    async (year: number, month: number, force = false) => {
+      const monthKey = `${year}-${month}-${profile?.semId || 'cur'}`;
+      if (!force && loadedCalendarMonthsRef.current.has(monthKey)) return;
+      loadedCalendarMonthsRef.current.add(monthKey);
       setCalendarYear(year);
       setCalendarMonth(month);
       try {
-        const res = await etlabApi.getAttendanceByDay(year, month, profile?.semId, false);
-        setDayRecords(res.data);
+        const res = await etlabApi.getAttendanceByDay(year, month, profile?.semId, force);
+        setDayRecords(res.data || {});
       } catch {
+        // Keep monthKey marked as attempted so empty/unsupported responses never cause an infinite retry loop
         setDayRecords({});
       }
     },
     [profile?.semId]
   );
 
-  // When entering Attendance tab, ensure current month calendar dots load
+  // Load current month calendar dots ONCE per (year, month, semId) when entering Attendance tab
   useEffect(() => {
-    if (gate === 'ready' && tab === 'attendance' && Object.keys(dayRecords).length === 0) {
-      void loadCalendarMonth(calendarYear, calendarMonth);
+    if (gate === 'ready' && tab === 'attendance') {
+      void loadCalendarMonth(calendarYear, calendarMonth, false);
     }
-  }, [gate, tab, dayRecords, calendarYear, calendarMonth, loadCalendarMonth]);
+  }, [gate, tab, calendarYear, calendarMonth, loadCalendarMonth]);
 
   const triggerBiometricUnlock = useCallback(async () => {
     setLockError(null);
@@ -802,6 +812,35 @@ export function App() {
     touchStartY.current = null;
   };
 
+  const resetSwipeState = useCallback(() => {
+    const s = swipeRef.current;
+    const vp = swipeViewportRef.current;
+    if (s && vp) {
+      try {
+        if (vp.hasPointerCapture(s.pointerId)) vp.releasePointerCapture(s.pointerId);
+      } catch {
+        // Ignore NotFoundError on interrupted touch
+      }
+    }
+    swipeRef.current = null;
+    setIsSwipingContent(false);
+    setSwipeDx(0);
+    setSwipeProgress(null);
+  }, []);
+
+  // Safety cleanup: never leave swipe gesture locked on window blur / backgrounding
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') resetSwipeState();
+    };
+    window.addEventListener('blur', resetSwipeState);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', resetSwipeState);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [resetSwipeState]);
+
   // --- Gate Screens ---
   if (gate === 'splash') {
     return <SplashScreen onDone={() => void handleSplashDone()} />;
@@ -877,7 +916,11 @@ export function App() {
       if (Math.abs(dx) > Math.abs(dy) * 1.4 && Math.abs(dx) > 12) {
         s.locked = 'horizontal';
         setIsSwipingContent(true);
-        e.currentTarget.setPointerCapture(e.pointerId);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore WebView capture quirks
+        }
       } else if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
         s.locked = 'vertical';
         return;
@@ -899,18 +942,23 @@ export function App() {
   const finishSwipe = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const s = swipeRef.current;
     if (!s || s.pointerId !== e.pointerId) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
     }
     swipeRef.current = null;
     if (s.locked !== 'horizontal') {
       setIsSwipingContent(false);
+      setSwipeProgress(null);
       return;
     }
 
     const dx = e.clientX - s.startX;
     const dt = Math.max(1, performance.now() - s.startTime);
-    const velocity = dx / dt; // px/ms
+    const velocity = dx / dt;
     const currentIdx = Math.max(0, NAV_ITEMS.findIndex((i) => i.id === tab));
     const passedThreshold = Math.abs(dx) > s.width * 0.22;
     const isFlick = Math.abs(dx) > 48 && Math.abs(velocity) > 0.35;
@@ -977,6 +1025,7 @@ export function App() {
             : undefined
         }
       >
+        <ErrorBoundary resetKey={tab} onGoHome={() => switchTab('home')}>
         {tab === 'home' && (
           <HomeView
             profile={profile}
@@ -1001,7 +1050,7 @@ export function App() {
             dayRecords={dayRecords}
             calendarYear={calendarYear}
             calendarMonth={calendarMonth}
-            onChangeCalendarMonth={(y, m) => void loadCalendarMonth(y, m)}
+            onChangeCalendarMonth={(y, m) => void loadCalendarMonth(y, m, true)}
             loading={loading}
             unsupported={attUnsupported}
           />
@@ -1066,6 +1115,7 @@ export function App() {
             onPaymentBlocked={() => setPaymentModalOpen(true)}
           />
         )}
+        </ErrorBoundary>
       </main>
       </div>
 

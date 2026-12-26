@@ -6,9 +6,16 @@ export interface AttendanceTargetStatus {
   label: string;
 }
 
+function finiteNonNeg(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 export function calculateAttendancePercent(attended: number, total: number): number {
-  if (!Number.isFinite(total) || total <= 0) return 0;
-  const pct = (attended / total) * 100;
+  const safeTotal = finiteNonNeg(total);
+  if (safeTotal <= 0) return 0;
+  const safeAttended = Math.min(safeTotal, finiteNonNeg(attended));
+  const pct = (safeAttended / safeTotal) * 100;
+  if (!Number.isFinite(pct)) return 0;
   return Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
 }
 
@@ -17,8 +24,14 @@ export function calculateTargetStatus(
   total: number,
   targetPercent = 75
 ): AttendanceTargetStatus {
-  const safeTarget = Math.min(99, Math.max(1, targetPercent)) / 100;
-  if (total <= 0) {
+  const safeTargetPct = Number.isFinite(targetPercent)
+    ? Math.min(99, Math.max(1, targetPercent))
+    : 75;
+  const safeTarget = safeTargetPct / 100;
+  const safeTotal = finiteNonNeg(total);
+  const safeAttended = Math.min(safeTotal, finiteNonNeg(attended));
+
+  if (safeTotal <= 0) {
     return {
       percentage: 0,
       isSafe: true,
@@ -27,10 +40,11 @@ export function calculateTargetStatus(
       label: 'No classes recorded yet',
     };
   }
-  const percentage = calculateAttendancePercent(attended, total);
-  if (attended / total >= safeTarget) {
-    // attended / (total + x) >= safeTarget => x <= (attended - safeTarget * total) / safeTarget
-    const canMiss = Math.max(0, Math.floor((attended - safeTarget * total) / safeTarget));
+
+  const percentage = calculateAttendancePercent(safeAttended, safeTotal);
+  if (safeAttended / safeTotal >= safeTarget) {
+    const rawMiss = (safeAttended - safeTarget * safeTotal) / safeTarget;
+    const canMiss = Number.isFinite(rawMiss) ? Math.max(0, Math.floor(rawMiss)) : 0;
     return {
       percentage,
       isSafe: true,
@@ -38,21 +52,19 @@ export function calculateTargetStatus(
       mustAttend: 0,
       label:
         canMiss === 0
-          ? `On the ${targetPercent}% edge — avoid missing the next class`
+          ? `On the ${safeTargetPct}% edge — avoid missing the next class`
           : `Safe — you can miss ${canMiss} ${canMiss === 1 ? 'class' : 'classes'}`,
     };
   }
-  // (attended + x) / (total + x) >= safeTarget => x >= (safeTarget * total - attended) / (1 - safeTarget)
-  const mustAttend = Math.max(
-    1,
-    Math.ceil((safeTarget * total - attended) / (1 - safeTarget))
-  );
+
+  const rawNeed = (safeTarget * safeTotal - safeAttended) / (1 - safeTarget);
+  const mustAttend = Number.isFinite(rawNeed) ? Math.max(1, Math.ceil(rawNeed)) : 1;
   return {
     percentage,
     isSafe: false,
     canMiss: 0,
     mustAttend,
-    label: `Shortage — attend next ${mustAttend} ${mustAttend === 1 ? 'class' : 'classes'} for ${targetPercent}%`,
+    label: `Shortage — attend next ${mustAttend} ${mustAttend === 1 ? 'class' : 'classes'} for ${safeTargetPct}%`,
   };
 }
 
@@ -63,7 +75,9 @@ export function applyWhatIf(
   extraMiss: number,
   targetPercent = 75
 ): AttendanceTargetStatus {
-  const nextAttended = Math.max(0, attended + Math.max(0, extraAttend));
-  const nextTotal = Math.max(nextAttended, total + Math.max(0, extraAttend) + Math.max(0, extraMiss));
+  const addAtt = finiteNonNeg(extraAttend);
+  const addMiss = finiteNonNeg(extraMiss);
+  const nextAttended = finiteNonNeg(attended) + addAtt;
+  const nextTotal = Math.max(nextAttended, finiteNonNeg(total) + addAtt + addMiss);
   return calculateTargetStatus(nextAttended, nextTotal, targetPercent);
 }

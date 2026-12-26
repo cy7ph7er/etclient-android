@@ -11,7 +11,7 @@ import { GlassCard, type CardTone } from './GlassCard';
 import { ProgressRing } from './ProgressRing';
 import { calculateTargetStatus } from '../utils/attendance';
 import { firstName, formatRelativeTime, greetingForHour } from '../utils/format';
-import { resolveLiveClasses } from '../utils/timetable';
+import { cleanTimeLabel, resolveLiveClasses } from '../utils/timetable';
 import type {
   AssignmentItem,
   DayTimetable,
@@ -186,8 +186,8 @@ export function HomeView({
               <div className="title-lg">{live.nextPeriod.subject}</div>
               <p className="text-xs secondary">
                 Hour {live.nextPeriod.hour}
-                {live.nextPeriod.startTime && live.nextPeriod.endTime
-                  ? ` • ${live.nextPeriod.startTime} – ${live.nextPeriod.endTime}`
+                {cleanTimeLabel(live.nextPeriod.startTime) && cleanTimeLabel(live.nextPeriod.endTime)
+                  ? ` • ${cleanTimeLabel(live.nextPeriod.startTime)} – ${cleanTimeLabel(live.nextPeriod.endTime)}`
                   : ' • Exact bell times not provided by portal'}
                 {live.nextPeriod.teacherName ? ` • ${live.nextPeriod.teacherName}` : ''}
               </p>

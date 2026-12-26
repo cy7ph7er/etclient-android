@@ -38,7 +38,7 @@ import type {
   UniversityResultsData,
 } from '../types/etlab';
 import { calculateAttendancePercent } from '../utils/attendance';
-import { formatYearMonth } from '../utils/timetable';
+import { cleanTimeLabel, formatYearMonth } from '../utils/timetable';
 
 export class PaymentBlockedError extends Error {
   constructor() {
@@ -737,24 +737,26 @@ export class EtlabApiClient {
       const list = asArray(raw.timetable || raw.days || raw.data);
       return list.map((d) => {
         const periodsRaw = asArray(d.sub || d.periods || d.hours || d.slots);
-        const periods: TimetablePeriod[] = periodsRaw.map((p, idx) => ({
-          hour: toNum(p.hour ?? p.period ?? idx + 1, idx + 1),
-          startTime: toStr(p.start_time || p.from_time || p.start) || undefined,
-          endTime: toStr(p.end_time || p.to_time || p.end) || undefined,
-          subject: toStr(p.subject || p.subject_name || p.name),
-          subjectCode: toStr(p.subject_code || p.code) || undefined,
-          subjectType: toStr(p.subject_type || p.type) || undefined,
-          teacherName: toStr(p.teacher_name || p.teacher || p.faculty) || undefined,
-          attendanceStatus: toStr(p.attendance_status) || undefined,
-          change: toStr(p.change) || undefined,
-          inPlaceOf: toStr(p.in_place_of) || undefined,
-          regularSubject: toStr(p.regular_subject) || undefined,
-          suspended: Boolean(p.suspended),
-          suspensionReason: toStr(p.suspension_reason) || undefined,
-          coveredTopics: Array.isArray(p.covered_topics)
-            ? p.covered_topics.map((t) => toStr(t)).filter(Boolean)
-            : undefined,
-        }));
+        const periods: TimetablePeriod[] = periodsRaw
+          .map((p, idx) => ({
+            hour: toNum(p.hour ?? p.period ?? idx + 1, idx + 1),
+            startTime: cleanTimeLabel(toStr(p.start_time || p.from_time || p.start || p.startTime || p.time_from)),
+            endTime: cleanTimeLabel(toStr(p.end_time || p.to_time || p.end || p.endTime || p.time_to)),
+            subject: toStr(p.subject || p.subject_name || p.name),
+            subjectCode: toStr(p.subject_code || p.code) || undefined,
+            subjectType: toStr(p.subject_type || p.type) || undefined,
+            teacherName: toStr(p.teacher_name || p.teacher || p.faculty) || undefined,
+            attendanceStatus: toStr(p.attendance_status) || undefined,
+            change: toStr(p.change) || undefined,
+            inPlaceOf: toStr(p.in_place_of) || undefined,
+            regularSubject: toStr(p.regular_subject) || undefined,
+            suspended: Boolean(p.suspended),
+            suspensionReason: toStr(p.suspension_reason) || undefined,
+            coveredTopics: Array.isArray(p.covered_topics)
+              ? p.covered_topics.map((t) => toStr(t)).filter(Boolean)
+              : undefined,
+          }))
+          .sort((a, b) => a.hour - b.hour);
         return {
           date: toStr(d.date),
           day: toStr(d.day),

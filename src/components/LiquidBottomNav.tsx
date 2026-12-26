@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookOpen, CalendarClock, CheckSquare, Home, Menu } from 'lucide-react';
 import type { TabId } from '../types/etlab';
 
@@ -22,18 +22,18 @@ interface LiquidBottomNavProps {
 }
 
 /**
- * Floating neutral liquid-glass bottom navigation bar featuring ONE shared
- * water-droplet indicator behind the 5 transparent tab buttons.
- * - Dynamic slot measurement via ResizeObserver (no drift across widths/orientations)
- * - Tap-to-slide with spring overshoot + stretch/squish
- * - Pointer drag/slide across the bar for both mouse & touch
- * - Syncs in real time with horizontal content swipe via `externalProgress`
+ * Floating liquid-glass bottom navigation bar with ONE shared water-droplet
+ * indicator behind the 5 transparent tab buttons.
+ * - Resting position is strictly locked to `activeTab` whenever `!dragging && externalProgress === null`
+ * - Guaranteed pointer-capture release on pointerup, pointercancel, blur, and visibilitychange
+ * - Non-looping ResizeObserver slot measurement
  */
 export function LiquidBottomNav({
   activeTab,
   onSelectTab,
   externalProgress = null,
 }: LiquidBottomNavProps) {
+  const navRef = useRef<HTMLElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
@@ -42,6 +42,7 @@ export function LiquidBottomNav({
   const lastTimeRef = useRef(0);
   const settleTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
+  const slotWidthRef = useRef(0);
 
   const [slotWidth, setSlotWidth] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -54,13 +55,42 @@ export function LiquidBottomNav({
   );
   const prevActiveRef = useRef(activeIndex);
 
-  // Measure track & slot width dynamically via ResizeObserver
+  const clearSettleTimer = () => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  };
+
+  const forceResetPointer = useCallback(() => {
+    const pid = pointerIdRef.current;
+    const navEl = navRef.current;
+    if (pid !== null && navEl) {
+      try {
+        if (navEl.hasPointerCapture(pid)) navEl.releasePointerCapture(pid);
+      } catch {
+        // Ignore NotFoundError on interrupted gestures
+      }
+    }
+    pointerIdRef.current = null;
+    isDraggingRef.current = false;
+    suppressClickRef.current = false;
+    setDragging(false);
+    setDragPos(null);
+    setStretchX(1);
+  }, []);
+
+  // Measure track & slot width dynamically via non-looping ResizeObserver
   useLayoutEffect(() => {
     const el = trackRef.current;
     if (!el) return;
     const measure = () => {
       const w = el.getBoundingClientRect().width;
-      if (w > 0) setSlotWidth(w / NAV_ITEMS.length);
+      const nextSlot = w > 0 ? w / NAV_ITEMS.length : 0;
+      if (nextSlot > 0 && Math.abs(nextSlot - slotWidthRef.current) > 0.25) {
+        slotWidthRef.current = nextSlot;
+        setSlotWidth(nextSlot);
+      }
     };
     measure();
     if (typeof ResizeObserver !== 'undefined') {
@@ -72,30 +102,45 @@ export function LiquidBottomNav({
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  // Tap-driven stretch & squish settle
+  // Safety cleanup: never leave drag/pointer capture stuck across app switch or notification shade
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') forceResetPointer();
+    };
+    window.addEventListener('blur', forceResetPointer);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', forceResetPointer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearSettleTimer();
+    };
+  }, [forceResetPointer]);
+
+  // Snap droplet strictly onto activeIndex whenever activeTab changes
   useEffect(() => {
     const prev = prevActiveRef.current;
     prevActiveRef.current = activeIndex;
+    if (!isDraggingRef.current) {
+      setDragPos(null);
+      setDragging(false);
+    }
     if (isDraggingRef.current || externalProgress !== null) return;
     const dist = Math.abs(activeIndex - prev);
+    clearSettleTimer();
     if (dist > 0) {
       const peak = Math.min(1.18, 1.10 + dist * 0.025);
       setStretchX(peak);
-      if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
       settleTimerRef.current = window.setTimeout(() => {
         setStretchX(0.95);
         settleTimerRef.current = window.setTimeout(() => {
           setStretchX(1);
+          settleTimerRef.current = null;
         }, 120);
       }, 170);
+    } else {
+      setStretchX(1);
     }
   }, [activeIndex, externalProgress]);
-
-  useEffect(() => {
-    return () => {
-      if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
-    };
-  }, []);
 
   const positionFromClientX = (clientX: number): number => {
     const el = trackRef.current;
@@ -114,13 +159,16 @@ export function LiquidBottomNav({
     lastTimeRef.current = performance.now();
     isDraggingRef.current = false;
     suppressClickRef.current = false;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore WebView capture quirks
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
     if (pointerIdRef.current !== e.pointerId) return;
     const distFromStart = Math.abs(e.clientX - startXRef.current);
-    // Distinguish short tap (< 8px) from drag
     if (!isDraggingRef.current && distFromStart >= 8) {
       isDraggingRef.current = true;
       suppressClickRef.current = true;
@@ -130,20 +178,23 @@ export function LiquidBottomNav({
 
     const nowT = performance.now();
     const dt = Math.max(1, nowT - lastTimeRef.current);
-    const velocity = Math.abs(e.clientX - lastXRef.current) / dt; // px/ms
+    const velocity = Math.abs(e.clientX - lastXRef.current) / dt;
     lastXRef.current = e.clientX;
     lastTimeRef.current = nowT;
 
     const pos = positionFromClientX(e.clientX);
     setDragPos(pos);
-    // Stretch smoothly up to ~1.18 with horizontal velocity
     setStretchX(Math.max(1.04, Math.min(1.18, 1.05 + velocity * 0.14)));
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLElement>, cancelled: boolean) => {
     if (pointerIdRef.current !== e.pointerId) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
     }
     pointerIdRef.current = null;
 
@@ -162,9 +213,14 @@ export function LiquidBottomNav({
         onSelectTab(nextTab);
       }
       if (wasDragging) {
+        clearSettleTimer();
         setStretchX(0.94);
-        if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = window.setTimeout(() => setStretchX(1), 150);
+        settleTimerRef.current = window.setTimeout(() => {
+          setStretchX(1);
+          settleTimerRef.current = null;
+        }, 150);
+      } else {
+        setStretchX(1);
       }
     } else {
       setStretchX(1);
@@ -172,9 +228,10 @@ export function LiquidBottomNav({
   };
 
   const isExternalSwiping = externalProgress !== null;
-  const clampedExternal = isExternalSwiping
+  const clampedExternal = isExternalSwiping && Number.isFinite(externalProgress)
     ? Math.max(0, Math.min(NAV_ITEMS.length - 1, externalProgress))
     : null;
+  // Strictly lock resting position to activeIndex whenever !dragging && clampedExternal === null
   const displayPos = dragging && dragPos !== null
     ? dragPos
     : clampedExternal !== null
@@ -187,7 +244,6 @@ export function LiquidBottomNav({
     isExternalSwiping
       ? Math.min(1.18, 1 + swipeDelta * 0.22)
       : stretchX;
-  // Conserve droplet volume: squash slightly while stretched horizontally, expand slightly during settle squish, rest at 1.0
   const effectiveStretchY =
     effectiveStretchX > 1
       ? Math.max(0.90, 1 / Math.sqrt(effectiveStretchX))
@@ -210,6 +266,7 @@ export function LiquidBottomNav({
   return (
     <div className="bottom-nav-wrap">
       <nav
+        ref={navRef}
         className={`bottom-nav${dragging ? ' is-dragging' : ''}`}
         aria-label="Primary navigation"
         onPointerDown={handlePointerDown}

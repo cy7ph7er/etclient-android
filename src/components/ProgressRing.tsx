@@ -13,10 +13,14 @@ export function ProgressRing({
   label,
   hasData = true,
 }: ProgressRingProps) {
-  const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
-  const radius = (100 - strokeWidth) / 2;
+  const safeStroke = Number.isFinite(strokeWidth) && strokeWidth > 0 ? Math.min(20, strokeWidth) : 8;
+  const clamped = hasData && Number.isFinite(percent)
+    ? Math.max(0, Math.min(100, percent))
+    : 0;
+  const radius = Math.max(1, (100 - safeStroke) / 2);
   const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (clamped / 100) * circumference;
+  const rawOffset = circumference - (clamped / 100) * circumference;
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.min(circumference, rawOffset)) : circumference;
 
   const strokeColor = !hasData
     ? '#818cf8'
@@ -44,7 +48,7 @@ export function ProgressRing({
           r={radius}
           fill="none"
           stroke="var(--ring-track)"
-          strokeWidth={strokeWidth}
+          strokeWidth={safeStroke}
         />
         {hasData && (
           <circle
@@ -53,7 +57,7 @@ export function ProgressRing({
             r={radius}
             fill="none"
             stroke={strokeColor}
-            strokeWidth={strokeWidth}
+            strokeWidth={safeStroke}
             strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={offset}

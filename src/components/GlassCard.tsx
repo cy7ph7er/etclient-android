@@ -79,8 +79,22 @@ export function GlassCard(props: GlassCardProps) {
   const nextIdRef = useRef(1);
   const timersRef = useRef<number[]>([]);
 
+  const clearPress = useCallback(() => {
+    downPosRef.current = null;
+    setPressed(false);
+  }, []);
+
   useEffect(() => {
+    const clearAll = () => {
+      downPosRef.current = null;
+      setPressed(false);
+      setRipples([]);
+    };
+    window.addEventListener('blur', clearAll);
+    document.addEventListener('visibilitychange', clearAll);
     return () => {
+      window.removeEventListener('blur', clearAll);
+      document.removeEventListener('visibilitychange', clearAll);
       for (const id of timersRef.current) window.clearTimeout(id);
       timersRef.current = [];
     };
@@ -93,7 +107,8 @@ export function GlassCard(props: GlassCardProps) {
     const y = clientY - rect.top;
     const size = Math.max(rect.width, rect.height, 96);
     const id = nextIdRef.current++;
-    setRipples((prev) => [...prev.slice(-3), { id, x, y, size }]);
+    // Strictly cap concurrent ripple DOM nodes to 2 per card
+    setRipples((prev) => [...prev.slice(-1), { id, x, y, size }]);
     const timer = window.setTimeout(() => {
       setRipples((prev) => prev.filter((r) => r.id !== id));
       timersRef.current = timersRef.current.filter((t) => t !== timer);
@@ -103,6 +118,7 @@ export function GlassCard(props: GlassCardProps) {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (isButton && props.disabled) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     downPosRef.current = { x: e.clientX, y: e.clientY };
     setPressed(true);
     spawnRipple(e.currentTarget, e.clientX, e.clientY);
@@ -112,14 +128,8 @@ export function GlassCard(props: GlassCardProps) {
     const start = downPosRef.current;
     if (!start) return;
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > CANCEL_MOVE_PX) {
-      downPosRef.current = null;
-      setPressed(false);
+      clearPress();
     }
-  };
-
-  const clearPress = () => {
-    downPosRef.current = null;
-    setPressed(false);
   };
 
   const toneClass = tone ? `card-tone--${tone}` : '';
