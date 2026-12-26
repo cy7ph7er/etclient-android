@@ -1,12 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  CalendarRange,
   ClipboardCheck,
   ExternalLink,
   FileText,
   GraduationCap,
+  Library,
+  Mail,
+  Phone,
+  RefreshCw,
   ShieldAlert,
   Ticket,
+  User,
 } from 'lucide-react';
 import { GlassCard } from './GlassCard';
 import { isPaymentActionText, isPaymentBlocked } from '../config/security';
@@ -16,7 +22,9 @@ import type {
   HallTicketItem,
   InternalMarkItem,
   StudyMaterialItem,
+  SubjectAttendance,
   SurveyItem,
+  TeacherItem,
   UniversityResultsData,
 } from '../types/etlab';
 
@@ -31,6 +39,8 @@ interface AcademicsViewProps {
   evalsUnsupported: boolean;
   materials: StudyMaterialItem[];
   materialsUnsupported: boolean;
+  subjects: SubjectAttendance[];
+  teachers: TeacherItem[];
   surveys: SurveyItem[];
   surveysUnsupported: boolean;
   hallTickets: HallTicketItem[];
@@ -38,7 +48,20 @@ interface AcademicsViewProps {
   onOpenSurvey: (mode: 'spa' | 'classic', survey?: SurveyItem) => void;
   onOpenSafeLink: (url: string) => void;
   onPaymentBlocked: () => void;
+  onRefresh: () => void;
   loading: boolean;
+}
+
+interface CourseSummary {
+  key: string;
+  name: string;
+  code?: string;
+  type?: string;
+  teacherName?: string;
+  teacherEmail?: string;
+  teacherPhone?: string;
+  designation?: string;
+  splitTypes: string[];
 }
 
 export function AcademicsView({
@@ -52,6 +75,8 @@ export function AcademicsView({
   evalsUnsupported,
   materials,
   materialsUnsupported,
+  subjects,
+  teachers,
   surveys,
   surveysUnsupported,
   hallTickets,
@@ -59,30 +84,25 @@ export function AcademicsView({
   onOpenSurvey,
   onOpenSafeLink,
   onPaymentBlocked,
+  onRefresh,
   loading,
 }: AcademicsViewProps) {
+  // Always keep core Quick-Access destinations reachable so empty/pending modules
+  // open a clean empty state with a Refresh button instead of bouncing back.
   const sections = useMemo(() => {
-    const out: Array<{ id: AcademicsSection; label: string }> = [];
-    if (!resultsUnsupported) out.push({ id: 'results', label: 'Results & SGPA' });
-    if (!evalsUnsupported || internalMarks.length > 0) {
-      out.push({ id: 'internals', label: 'Series / Internals' });
+    const out: Array<{ id: AcademicsSection; label: string }> = [
+      { id: 'results', label: 'Results & SGPA' },
+      { id: 'internals', label: 'Assessments' },
+    ];
+    if (!evalsUnsupported || (evaluations?.assignments || []).length > 0) {
+      out.push({ id: 'assignments', label: 'Assignments' });
     }
-    if (!evalsUnsupported) out.push({ id: 'assignments', label: 'Assignments' });
-    if (!materialsUnsupported) out.push({ id: 'materials', label: 'Materials' });
+    out.push({ id: 'materials', label: 'Study Materials' });
+    out.push({ id: 'courses', label: 'Courses' });
     if (!surveysUnsupported) out.push({ id: 'surveys', label: 'Surveys' });
-    if (!hallTicketsUnsupported && hallTickets.length > 0) {
-      out.push({ id: 'exams', label: 'Hall Tickets' });
-    }
+    out.push({ id: 'exams', label: 'Exams' });
     return out;
-  }, [
-    resultsUnsupported,
-    evalsUnsupported,
-    internalMarks.length,
-    materialsUnsupported,
-    surveysUnsupported,
-    hallTicketsUnsupported,
-    hallTickets.length,
-  ]);
+  }, [evalsUnsupported, evaluations?.assignments, surveysUnsupported]);
 
   const [localSection, setLocalSection] = useState<AcademicsSection>(
     controlledSection || sections[0]?.id || 'results'
@@ -93,12 +113,76 @@ export function AcademicsView({
     onChangeSection?.(next);
   };
 
+  const tabBarRef = useRef<HTMLDivElement | null>(null);
+  const activeTabRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     if (sections.length > 0 && !sections.some((s) => s.id === section)) {
       setLocalSection(sections[0].id);
       onChangeSection?.(sections[0].id);
     }
-  }, [sections, section]);
+  }, [sections, section, onChangeSection]);
+
+  // Horizontally center the active Academics tab without yanking vertical scroll
+  useEffect(() => {
+    const bar = tabBarRef.current;
+    const pill = activeTabRef.current;
+    if (!bar || !pill) return;
+    const targetLeft = pill.offsetLeft - bar.clientWidth / 2 + pill.clientWidth / 2;
+    bar.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+  }, [section, sections.length]);
+
+  const courseList = useMemo<CourseSummary[]>(() => {
+    const byKey = new Map<string, CourseSummary>();
+    const norm = (s?: string) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+    for (const s of subjects) {
+      const k = norm(s.code) || norm(s.subject);
+      if (!k) continue;
+      byKey.set(k, {
+        key: s.key || k,
+        name: s.subject,
+        code: s.code || undefined,
+        type: s.subjectType,
+        teacherName: s.teacherName,
+        splitTypes: (s.splitComponents || [])
+          .map((c) => c.subjectType || c.code)
+          .filter(Boolean) as string[],
+      });
+    }
+
+    for (const t of teachers) {
+      if (!t.subject) continue;
+      const tSubjNorm = norm(t.subject);
+      const matched = Array.from(byKey.values()).find(
+        (c) =>
+          norm(c.name) === tSubjNorm ||
+          (c.code && tSubjNorm.includes(norm(c.code))) ||
+          norm(c.name).includes(tSubjNorm) ||
+          tSubjNorm.includes(norm(c.name))
+      );
+      if (matched) {
+        if (!matched.teacherName) matched.teacherName = t.name;
+        if (!matched.teacherEmail && t.email) matched.teacherEmail = t.email;
+        if (!matched.teacherPhone && t.phone) matched.teacherPhone = t.phone;
+        if (!matched.designation && t.designation) matched.designation = t.designation;
+      } else {
+        byKey.set(`t-${tSubjNorm}`, {
+          key: `teacher-${t.id}`,
+          name: t.subject,
+          teacherName: t.name,
+          teacherEmail: t.email,
+          teacherPhone: t.phone,
+          designation: t.designation,
+          splitTypes: [],
+        });
+      }
+    }
+
+    return Array.from(byKey.values()).sort((a, b) =>
+      (a.code || a.name).localeCompare(b.code || b.name)
+    );
+  }, [subjects, teachers]);
 
   const handleLinkClick = (url?: string, label?: string) => {
     if (!url) return;
@@ -109,36 +193,50 @@ export function AcademicsView({
     onOpenSafeLink(url);
   };
 
-  if (sections.length === 0) {
-    return (
-      <GlassCard tone="indigo-sky" className="empty-state">
-        <p className="text-sm secondary">No academic modules are exposed by this college portal.</p>
-      </GlassCard>
-    );
-  }
+  const renderRefreshButton = () => (
+    <button
+      type="button"
+      className="btn btn--ghost btn--sm"
+      disabled={loading}
+      onClick={onRefresh}
+    >
+      <RefreshCw size={14} className={loading ? 'spin' : ''} />
+      {loading ? 'Refreshing...' : 'Refresh'}
+    </button>
+  );
 
   return (
     <div className="stack-md">
-      <div className="segment-scroll" role="tablist" aria-label="Academics sections">
-        {sections.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            role="tab"
-            aria-selected={section === s.id}
-            className={`segment-pill${section === s.id ? ' is-active' : ''}`}
-            onClick={() => setSection(s.id)}
-          >
-            {s.label}
-          </button>
-        ))}
+      <div
+        ref={tabBarRef}
+        className="segment-scroll"
+        role="tablist"
+        aria-label="Academics sections"
+        data-no-swipe="true"
+      >
+        {sections.map((s) => {
+          const active = section === s.id;
+          return (
+            <button
+              key={s.id}
+              ref={active ? activeTabRef : undefined}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`segment-pill${active ? ' is-active' : ''}`}
+              onClick={() => setSection(s.id)}
+            >
+              {s.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Results & SGPA — Indigo → Sky */}
       {section === 'results' && (
         <div className="stack-md">
           {results?.semesters && results.semesters.length > 0 && onSelectResultSem && (
-            <div className="segment-scroll">
+            <div className="segment-scroll" data-no-swipe="true">
               {results.semesters.map((s) => (
                 <button
                   key={s.position}
@@ -201,17 +299,26 @@ export function AcademicsView({
               ))}
             </div>
           ) : loading ? (
-            <GlassCard tone="indigo-sky"><div className="skeleton-bar" style={{ width: '65%' }} /></GlassCard>
+            <GlassCard tone="indigo-sky">
+              <div className="skeleton-bar" style={{ width: '65%' }} />
+            </GlassCard>
           ) : (
             <GlassCard tone="indigo-sky" className="empty-state">
-              <span className="card-accent-icon"><GraduationCap size={20} /></span>
-              <p className="text-sm secondary">No university results published yet.</p>
+              <span className="card-accent-icon">
+                <GraduationCap size={20} />
+              </span>
+              <p className="text-sm secondary">
+                {resultsUnsupported
+                  ? 'University results are not exposed by this college portal.'
+                  : 'No university results published yet.'}
+              </p>
+              {!resultsUnsupported && renderRefreshButton()}
             </GlassCard>
           )}
         </div>
       )}
 
-      {/* Series / Module Tests / Internals — Amber-Gold */}
+      {/* Assessments: Series / Module Tests / Internals — Amber-Orange */}
       {section === 'internals' && (
         <div className="stack-md">
           {(evaluations?.seriesExams || []).length > 0 && (
@@ -275,7 +382,13 @@ export function AcademicsView({
               <h3 className="title-md">Module Tests</h3>
               <div className="grid-responsive">
                 {evaluations!.moduleTests.map((mt) => (
-                  <GlassCard key={mt.id} as="article" tone="sunset-rose" interactive className="row-between">
+                  <GlassCard
+                    key={mt.id}
+                    as="article"
+                    tone="sunset-rose"
+                    interactive
+                    className="row-between"
+                  >
                     <div style={{ minWidth: 0 }}>
                       <div className="title-md">{mt.subject}</div>
                       <div className="text-xs secondary">{mt.title}</div>
@@ -295,7 +408,15 @@ export function AcademicsView({
             internalMarks.length === 0 &&
             (evaluations?.moduleTests || []).length === 0 && (
               <GlassCard tone="amber-orange" className="empty-state">
-                <p className="text-sm secondary">No series exams or internal marks published yet.</p>
+                <span className="card-accent-icon">
+                  <FileText size={20} />
+                </span>
+                <p className="text-sm secondary">
+                  {evalsUnsupported
+                    ? 'Assessments are not exposed by this college portal.'
+                    : 'No series exams or internal marks published yet.'}
+                </p>
+                {!evalsUnsupported && renderRefreshButton()}
               </GlassCard>
             )}
         </div>
@@ -344,8 +465,11 @@ export function AcademicsView({
           ))}
           {!loading && (evaluations?.assignments || []).length === 0 && (
             <GlassCard tone="sky-cyan" className="empty-state">
-              <span className="card-accent-icon"><FileText size={20} /></span>
+              <span className="card-accent-icon">
+                <FileText size={20} />
+              </span>
               <p className="text-sm secondary">No assignments found for this semester.</p>
+              {renderRefreshButton()}
             </GlassCard>
           )}
         </div>
@@ -385,8 +509,87 @@ export function AcademicsView({
           ))}
           {!loading && materials.length === 0 && (
             <GlassCard tone="purple-violet" className="empty-state">
-              <span className="card-accent-icon"><BookOpen size={20} /></span>
-              <p className="text-sm secondary">No study materials uploaded yet.</p>
+              <span className="card-accent-icon">
+                <BookOpen size={20} />
+              </span>
+              <p className="text-sm secondary">
+                {materialsUnsupported
+                  ? 'Study materials are not exposed by this college portal.'
+                  : 'No study materials uploaded yet.'}
+              </p>
+              {!materialsUnsupported && renderRefreshButton()}
+            </GlassCard>
+          )}
+        </div>
+      )}
+
+      {/* Courses / Subjects (Derived strictly from real /attendancebysubject & /teachers API data) */}
+      {section === 'courses' && (
+        <div className="stack-md">
+          {courseList.length > 0 ? (
+            <div className="grid-responsive">
+              {courseList.map((course, i) => (
+                <GlassCard
+                  key={course.key}
+                  as="article"
+                  tone={i % 2 === 0 ? 'cyan-cobalt' : 'teal-emerald'}
+                  interactive
+                  className="stack-sm"
+                  style={{ gap: 6 }}
+                >
+                  <div className="row-between" style={{ alignItems: 'flex-start', gap: 8 }}>
+                    <h3 className="title-md">{course.name}</h3>
+                    {course.code && <span className="pill mono">{course.code}</span>}
+                  </div>
+                  {(course.type || course.splitTypes.length > 0) && (
+                    <div className="row-wrap" style={{ gap: 6 }}>
+                      {course.type && <span className="pill pill--accent">{course.type}</span>}
+                      {course.splitTypes.map((st, si) => (
+                        <span key={si} className="pill">
+                          {st}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {course.teacherName && (
+                    <div className="row" style={{ gap: 6 }}>
+                      <User size={13} style={{ opacity: 0.72, flexShrink: 0 }} />
+                      <span className="text-xs secondary">
+                        {course.teacherName}
+                        {course.designation ? ` • ${course.designation}` : ''}
+                      </span>
+                    </div>
+                  )}
+                  {(course.teacherEmail || course.teacherPhone) && (
+                    <div className="row-wrap" style={{ gap: 10 }}>
+                      {course.teacherEmail && (
+                        <span className="row text-xs muted" style={{ gap: 4 }}>
+                          <Mail size={12} /> {course.teacherEmail}
+                        </span>
+                      )}
+                      {course.teacherPhone && (
+                        <span className="row text-xs muted" style={{ gap: 4 }}>
+                          <Phone size={12} /> {course.teacherPhone}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </GlassCard>
+              ))}
+            </div>
+          ) : loading ? (
+            <GlassCard tone="cyan-cobalt">
+              <div className="skeleton-bar" style={{ width: '65%' }} />
+            </GlassCard>
+          ) : (
+            <GlassCard tone="cyan-cobalt" className="empty-state">
+              <span className="card-accent-icon">
+                <Library size={20} />
+              </span>
+              <p className="text-sm secondary">
+                No courses listed yet for this semester.
+              </p>
+              {renderRefreshButton()}
             </GlassCard>
           )}
         </div>
@@ -473,47 +676,103 @@ export function AcademicsView({
         </div>
       )}
 
-      {/* Hall Tickets / Exam Registration — Fuchsia → Indigo (View Only) */}
+      {/* Exams & Hall Tickets — Fuchsia → Indigo (Strictly View-Only) */}
       {section === 'exams' && (
         <div className="stack-md">
           <div className="banner-warn">
             <ShieldAlert size={16} color="var(--warn)" style={{ flexShrink: 0, marginTop: 1 }} />
             <span>
-              Hall tickets &amp; exam details are strictly view-only. Any exam fee-payment links
+              Exam schedules &amp; hall tickets are strictly view-only. Any exam fee-payment links
               are blocked in this unofficial client.
             </span>
           </div>
-          <div className="grid-responsive">
-            {hallTickets.map((ht) => {
-              const blocked = Boolean(ht.downloadUrl && isPaymentBlocked(ht.downloadUrl));
-              return (
-                <GlassCard key={ht.id} as="article" tone="fuchsia-indigo" interactive className="stack-sm" style={{ gap: 6 }}>
-                  <div className="row-between">
-                    <div className="row" style={{ gap: 8 }}>
-                      <span className="card-accent-icon" style={{ width: 34, height: 34 }}>
-                        <Ticket size={16} />
-                      </span>
-                      <h3 className="title-md">{ht.examName}</h3>
-                    </div>
-                    {ht.status && <span className="pill">{ht.status}</span>}
-                  </div>
-                  <p className="text-xs secondary">
-                    {[ht.semester, ht.date, ht.venue].filter(Boolean).join(' • ')}
-                  </p>
-                  {ht.downloadUrl && !blocked && (
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm"
-                      style={{ alignSelf: 'flex-start' }}
-                      onClick={() => handleLinkClick(ht.downloadUrl, ht.examName)}
+
+          {hallTickets.length > 0 && (
+            <div className="stack-sm">
+              <h3 className="title-md">Hall Tickets &amp; University Exams</h3>
+              <div className="grid-responsive">
+                {hallTickets.map((ht) => {
+                  const blocked = Boolean(ht.downloadUrl && isPaymentBlocked(ht.downloadUrl));
+                  return (
+                    <GlassCard
+                      key={ht.id}
+                      as="article"
+                      tone="fuchsia-indigo"
+                      interactive
+                      className="stack-sm"
+                      style={{ gap: 6 }}
                     >
-                      <ExternalLink size={14} /> View Hall Ticket
-                    </button>
-                  )}
-                </GlassCard>
-              );
-            })}
-          </div>
+                      <div className="row-between">
+                        <div className="row" style={{ gap: 8 }}>
+                          <span className="card-accent-icon" style={{ width: 34, height: 34 }}>
+                            <Ticket size={16} />
+                          </span>
+                          <h3 className="title-md">{ht.examName}</h3>
+                        </div>
+                        {ht.status && <span className="pill">{ht.status}</span>}
+                      </div>
+                      <p className="text-xs secondary">
+                        {[ht.semester, ht.date, ht.venue].filter(Boolean).join(' • ')}
+                      </p>
+                      {ht.downloadUrl && !blocked && (
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          style={{ alignSelf: 'flex-start' }}
+                          onClick={() => handleLinkClick(ht.downloadUrl, ht.examName)}
+                        >
+                          <ExternalLink size={14} /> View Hall Ticket
+                        </button>
+                      )}
+                    </GlassCard>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(evaluations?.seriesExams || []).filter((e) => e.date).length > 0 && (
+            <div className="stack-sm">
+              <h3 className="title-md">Scheduled Series Exams</h3>
+              <div className="grid-responsive">
+                {evaluations!.seriesExams
+                  .filter((e) => e.date)
+                  .map((ex) => (
+                    <GlassCard
+                      key={`sched-${ex.id}`}
+                      as="article"
+                      tone="pink-rose"
+                      interactive
+                      className="row-between"
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div className="title-md">{ex.subject}</div>
+                        <div className="text-xs secondary">
+                          {[ex.title, ex.subjectCode].filter(Boolean).join(' • ')}
+                        </div>
+                      </div>
+                      {ex.date && <span className="pill pill--accent">{ex.date}</span>}
+                    </GlassCard>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {!loading &&
+            hallTickets.length === 0 &&
+            (evaluations?.seriesExams || []).filter((e) => e.date).length === 0 && (
+              <GlassCard tone="fuchsia-indigo" className="empty-state">
+                <span className="card-accent-icon">
+                  <CalendarRange size={20} />
+                </span>
+                <p className="text-sm secondary">
+                  {hallTicketsUnsupported
+                    ? 'No exam schedules published by this college portal yet.'
+                    : 'No exams published yet.'}
+                </p>
+                {renderRefreshButton()}
+              </GlassCard>
+            )}
         </div>
       )}
     </div>

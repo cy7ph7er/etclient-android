@@ -3,6 +3,7 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  Clock,
   EyeOff,
   FileWarning,
   GlobeLock,
@@ -19,6 +20,7 @@ import {
 import { GlassCard } from './GlassCard';
 import { AllowedDomainsPanel } from './Modals';
 import { isPaymentActionText, isPaymentBlocked } from '../config/security';
+import { formatVersionLabel } from '../utils/appVersion';
 import { formatCurrencyInr } from '../utils/format';
 import type {
   ActivityPointsData,
@@ -53,11 +55,13 @@ interface MoreViewProps {
     supported: { leaves: boolean; certificates: boolean; grievances: boolean };
   } | null;
   theme: ThemeMode;
+  appVersion: string;
   appLockEnabled: boolean;
   hideInRecents: boolean;
   onToggleTheme: () => void;
   onToggleAppLock: (next: boolean) => void;
   onToggleHideRecents: (next: boolean) => void;
+  onOpenPeriodTimings: () => void;
   onClearCache: () => void;
   onSignOut: () => void;
   onOpenSafeLink: (url: string) => void;
@@ -79,11 +83,13 @@ export function MoreView({
   activityUnsupported,
   requests,
   theme,
+  appVersion,
   appLockEnabled,
   hideInRecents,
   onToggleTheme,
   onToggleAppLock,
   onToggleHideRecents,
+  onOpenPeriodTimings,
   onClearCache,
   onSignOut,
   onOpenSafeLink,
@@ -426,7 +432,7 @@ export function MoreView({
                 </div>
                 <div>
                   <div className="list-row__title">
-                    {theme === 'dark' ? 'Pure Black Liquid Glass' : 'Light Frosted Glass'}
+                    {theme === 'dark' ? 'Dark Frosted Glass' : 'Light Frosted Glass'}
                   </div>
                   <div className="list-row__desc">Theme preference persisted on device</div>
                 </div>
@@ -435,7 +441,7 @@ export function MoreView({
                 type="button"
                 role="switch"
                 aria-checked={theme === 'dark'}
-                aria-label="Toggle dark liquid glass theme"
+                aria-label="Toggle dark frosted glass theme"
                 className={`switch${theme === 'dark' ? ' is-on' : ''}`}
                 onClick={onToggleTheme}
               >
@@ -490,6 +496,23 @@ export function MoreView({
                 <span className="switch__thumb" />
               </button>
             </div>
+
+            <GlassCard as="button" tone="indigo-sky" onClick={onOpenPeriodTimings}>
+              <div className="row-between">
+                <div className="list-row__main">
+                  <span className="card-accent-icon" style={{ width: 36, height: 36 }}>
+                    <Clock size={17} />
+                  </span>
+                  <div>
+                    <div className="list-row__title">Edit Period Timings</div>
+                    <div className="list-row__desc">
+                      Customize bell times for Home &amp; Timetable live indicators
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight size={18} style={{ opacity: 0.7, flexShrink: 0 }} />
+              </div>
+            </GlassCard>
 
             <GlassCard as="button" tone="amber-orange" onClick={onClearCache}>
               <div className="row-between">
@@ -583,7 +606,7 @@ export function MoreView({
             <GlassCard as="section" tone="purple-violet" hero className="stack-sm">
               <div className="row" style={{ gap: 8 }}>
                 <span className="pill pill--unofficial">UNOFFICIAL CLIENT</span>
-                <span className="pill">v1.0.0</span>
+                <span className="pill">{formatVersionLabel(appVersion)}</span>
               </div>
               <h3 className="title-lg">Independent Non-Affiliation Statement</h3>
               <p className="text-sm secondary" style={{ lineHeight: 1.55 }}>

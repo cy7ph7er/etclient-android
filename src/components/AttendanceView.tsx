@@ -333,16 +333,14 @@ export function AttendanceView({
             </div>
           </div>
 
-          <div className="dot-calendar">
+          <div className="dot-calendar-weekdays" aria-hidden="true">
             {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
-              <div
-                key={i}
-                className="text-xs secondary"
-                style={{ textAlign: 'center', fontWeight: 700, paddingBottom: 4 }}
-              >
+              <div key={i} className="dot-calendar-weekday">
                 {d}
               </div>
             ))}
+          </div>
+          <div className="dot-calendar">
             {calendarCells.map((cell, idx) => {
               if (!cell.iso || cell.day === null) {
                 return <div key={idx} className="dot-cell dot-cell--empty" />;
@@ -355,23 +353,21 @@ export function AttendanceView({
                   className={`dot-cell${isSelected ? ' is-selected' : ''}`}
                   onClick={() => setSelectedDay(cell.iso)}
                 >
-                  <span style={{ fontWeight: 650 }}>{cell.day}</span>
-                  {cell.records.length > 0 && (
-                    <div className="dot-row">
-                      {cell.records.slice(0, 6).map((r, ri) => (
-                        <span
-                          key={ri}
-                          className={`status-dot ${
-                            r.status === 'present'
-                              ? 'status-dot--p'
-                              : r.status === 'absent'
-                              ? 'status-dot--a'
-                              : 'status-dot--dl'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  )}
+                  <span className="dot-cell__day">{cell.day}</span>
+                  <div className="dot-row" aria-hidden="true">
+                    {cell.records.slice(0, 6).map((r, ri) => (
+                      <span
+                        key={ri}
+                        className={`status-dot ${
+                          r.status === 'present'
+                            ? 'status-dot--p'
+                            : r.status === 'absent'
+                            ? 'status-dot--a'
+                            : 'status-dot--dl'
+                        }`}
+                      />
+                    ))}
+                  </div>
                 </button>
               );
             })}

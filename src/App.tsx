@@ -15,6 +15,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   PaymentBlockedModal,
+  PeriodTimingsModal,
   SurveyQuickFillDisclaimerModal,
   UnofficialNoticeModal,
 } from './components/Modals';
@@ -30,6 +31,7 @@ import {
   etlabApi,
 } from './services/etlabApi';
 import { AppPrefs, DataCache } from './services/storage';
+import { useAppVersion } from './utils/appVersion';
 import type {
   AcademicsSection,
   ActivityPointsData,
@@ -44,6 +46,7 @@ import type {
   InternalMarkItem,
   MoreSection,
   NoticeItem,
+  PeriodTimingsConfig,
   RequestRecord,
   SessionMeta,
   StudentProfile,
@@ -59,11 +62,15 @@ import type {
 type AppGate = 'splash' | 'notice' | 'login' | 'locked' | 'ready';
 
 export function App() {
+  const appVersion = useAppVersion();
   const [theme, setTheme] = useState<ThemeMode>(() => AppPrefs.getTheme());
   const [gate, setGate] = useState<AppGate>('splash');
   const [session, setSession] = useState<SessionMeta | null>(null);
   const [appLockEnabled, setAppLockEnabled] = useState<boolean>(() => AppPrefs.isAppLockEnabled());
   const [hideInRecents, setHideInRecents] = useState<boolean>(() => AppPrefs.isHideInRecentsEnabled());
+  const [periodTimings, setPeriodTimings] = useState<PeriodTimingsConfig>(() =>
+    AppPrefs.getPeriodTimings()
+  );
   const [lockError, setLockError] = useState<string | null>(null);
 
   const [tab, setTab] = useState<TabId>('home');
@@ -79,12 +86,14 @@ export function App() {
 
   // Tab history stack & double-back exit tracking
   const tabHistoryRef = useRef<TabId[]>([]);
+  const openedAcademicsFromHomeRef = useRef(false);
   const lastExitPressRef = useRef(0);
   const backHandlerRef = useRef<() => void>(() => {});
   const loadedCalendarMonthsRef = useRef<Set<string>>(new Set());
 
   // Modals & transient messages
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [timingsModalOpen, setTimingsModalOpen] = useState(false);
   const [surveyDisclaimerDismissed, setSurveyDisclaimerDismissed] = useState(false);
   const [pendingSurveyLaunch, setPendingSurveyLaunch] = useState<{
     mode: 'spa' | 'classic';
@@ -674,6 +683,9 @@ export function App() {
         setMoreSub('menu');
         moreHistoryRef.current = [];
       }
+      if (targetTab !== 'academics') {
+        openedAcademicsFromHomeRef.current = false;
+      }
     },
     [tab]
   );
@@ -706,9 +718,13 @@ export function App() {
   }, []);
 
   const handleNavigate = (targetTab: TabId, sub?: string) => {
+    const fromHome = tab === 'home';
     switchTab(targetTab, true);
     if (targetTab === 'academics' && sub) {
       setAcademicsSub(sub as AcademicsSection);
+      openedAcademicsFromHomeRef.current = fromHome;
+    } else {
+      openedAcademicsFromHomeRef.current = false;
     }
     if (targetTab === 'more') {
       const targetSub = (sub as MoreSection) || 'menu';
@@ -721,6 +737,10 @@ export function App() {
   // Keep latest Back-button handler in a ref so only ONE native listener is registered.
   backHandlerRef.current = () => {
     // 1. Open modals / overlays / college picker bottom sheet
+    if (timingsModalOpen) {
+      setTimingsModalOpen(false);
+      return;
+    }
     if (paymentModalOpen) {
       setPaymentModalOpen(false);
       return;
@@ -740,7 +760,7 @@ export function App() {
         goBackMoreSection();
         return;
       }
-      if (tab === 'academics' && academicsSub !== 'results') {
+      if (tab === 'academics' && academicsSub !== 'results' && !openedAcademicsFromHomeRef.current) {
         setAcademicsSub('results');
         return;
       }
@@ -754,6 +774,7 @@ export function App() {
       if (stack.length > 0) {
         const previousTab = stack[stack.length - 1];
         tabHistoryRef.current = stack.slice(0, -1);
+        openedAcademicsFromHomeRef.current = false;
         switchTab(previousTab, false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
@@ -888,7 +909,7 @@ export function App() {
     if (!(target instanceof Element)) return false;
     return Boolean(
       target.closest(
-        'input, textarea, select, button, a, [role="tablist"], .segment-scroll, .college-list, table, .etclient-table-scroll, [data-no-swipe]'
+        'input, textarea, select, button, a, [role="tablist"], .segment-scroll, .period-strip, .live-day-pills, .college-list, table, .etclient-table-scroll, [data-no-swipe]'
       )
     );
   };
@@ -1031,12 +1052,14 @@ export function App() {
             profile={profile}
             attendance={attendance}
             timetable={timetable}
+            periodTimings={periodTimings}
             notices={notices}
             assignments={evaluations?.assignments || []}
             surveys={surveys}
             loading={loading}
             updatedAt={updatedAt}
             onNavigate={handleNavigate}
+            onOpenPeriodTimings={() => setTimingsModalOpen(true)}
             now={now}
           />
         )}
@@ -1059,6 +1082,7 @@ export function App() {
         {tab === 'timetable' && (
           <TimetableView
             schedules={timetable}
+            periodTimings={periodTimings}
             loading={loading}
             unsupported={ttUnsupported}
             now={now}
@@ -1068,7 +1092,10 @@ export function App() {
         {tab === 'academics' && (
           <AcademicsView
             section={academicsSub}
-            onChangeSection={setAcademicsSub}
+            onChangeSection={(next) => {
+              openedAcademicsFromHomeRef.current = false;
+              setAcademicsSub(next);
+            }}
             results={results}
             resultsUnsupported={resultsUnsupported}
             onSelectResultSem={(pos) => void handleSelectResultSem(pos)}
@@ -1077,6 +1104,8 @@ export function App() {
             evalsUnsupported={evalsUnsupported}
             materials={materials}
             materialsUnsupported={materialsUnsupported}
+            subjects={attendance}
+            teachers={teachers}
             surveys={surveys}
             surveysUnsupported={surveysUnsupported}
             hallTickets={hallTickets}
@@ -1084,6 +1113,7 @@ export function App() {
             onOpenSurvey={handleRequestSurvey}
             onOpenSafeLink={(url) => void handleOpenSafeLink(url)}
             onPaymentBlocked={() => setPaymentModalOpen(true)}
+            onRefresh={() => void loadAllData(true)}
             loading={loading}
           />
         )}
@@ -1104,11 +1134,13 @@ export function App() {
             activityUnsupported={activityUnsupported}
             requests={requests}
             theme={theme}
+            appVersion={appVersion}
             appLockEnabled={appLockEnabled}
             hideInRecents={hideInRecents}
             onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
             onToggleAppLock={(n) => void handleToggleAppLock(n)}
             onToggleHideRecents={handleToggleHideRecents}
+            onOpenPeriodTimings={() => setTimingsModalOpen(true)}
             onClearCache={handleClearCache}
             onSignOut={() => void handleSignOut()}
             onOpenSafeLink={(url) => void handleOpenSafeLink(url)}
@@ -1131,6 +1163,25 @@ export function App() {
 
       {/* Contextual Modals */}
       {paymentModalOpen && <PaymentBlockedModal onClose={() => setPaymentModalOpen(false)} />}
+
+      {timingsModalOpen && (
+        <PeriodTimingsModal
+          timings={periodTimings}
+          portalHasPeriod7={timetable.some((d) => d.periods.some((p) => Number(p.hour) >= 7))}
+          onClose={() => setTimingsModalOpen(false)}
+          onReset={() => {
+            const fresh = AppPrefs.resetPeriodTimings();
+            setPeriodTimings(fresh);
+            showToast('Period timings reset to defaults.');
+          }}
+          onSave={(next) => {
+            AppPrefs.setPeriodTimings(next);
+            setPeriodTimings(next);
+            setTimingsModalOpen(false);
+            showToast('Period timings saved locally.');
+          }}
+        />
+      )}
 
       {pendingSurveyLaunch && (
         <SurveyQuickFillDisclaimerModal

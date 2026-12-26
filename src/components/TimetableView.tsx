@@ -1,20 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Clock } from 'lucide-react';
+import { ArrowLeftRight, Info } from 'lucide-react';
 import { GlassCard, type CardTone } from './GlassCard';
 import {
   buildSortedPeriodsWithFreeSlots,
   cleanTimeLabel,
-  formatIsoDateLocal,
-  formatShortIndianDate,
-  formatWeekdayShort,
+  hasValidApiTime,
   isSubstitutionPeriod,
-  pickDefaultDayIndex,
   resolveLiveClasses,
+  type WeekdayKey,
 } from '../utils/timetable';
-import type { DayTimetable } from '../types/etlab';
+import type { DayTimetable, PeriodTimingsConfig } from '../types/etlab';
 
 interface TimetableViewProps {
   schedules: DayTimetable[];
+  periodTimings: PeriodTimingsConfig;
   loading: boolean;
   unsupported: boolean;
   now: Date;
@@ -29,30 +28,47 @@ const PERIOD_TONES: CardTone[] = [
   'violet-magenta',
 ];
 
-export function TimetableView({ schedules, loading, unsupported, now }: TimetableViewProps) {
-  const todayIso = formatIsoDateLocal(now);
-  const defaultIdx = useMemo(() => pickDefaultDayIndex(schedules, now), [schedules, now]);
-  const [selectedIdx, setSelectedIdx] = useState(defaultIdx);
+export function TimetableView({
+  schedules,
+  periodTimings,
+  loading,
+  unsupported,
+  now,
+}: TimetableViewProps) {
+  const live = useMemo(
+    () => resolveLiveClasses(schedules, periodTimings, now),
+    [schedules, periodTimings, now]
+  );
+
+  const [selectedKey, setSelectedKey] = useState<WeekdayKey>(live.defaultDayKey);
+  const pillBarRef = useRef<HTMLDivElement | null>(null);
   const activePillRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    setSelectedIdx(defaultIdx);
-  }, [defaultIdx]);
+    setSelectedKey(live.defaultDayKey);
+  }, [live.defaultDayKey]);
 
+  // Horizontally center active pill inside the bar without yanking vertical scroll
   useEffect(() => {
-    activePillRef.current?.scrollIntoView({
-      inline: 'center',
-      block: 'nearest',
-      behavior: 'smooth',
-    });
-  }, [selectedIdx, schedules.length]);
+    const bar = pillBarRef.current;
+    const pill = activePillRef.current;
+    if (!bar || !pill) return;
+    const targetLeft = pill.offsetLeft - bar.clientWidth / 2 + pill.clientWidth / 2;
+    bar.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+  }, [selectedKey, live.entries.length]);
 
-  const live = useMemo(() => resolveLiveClasses(schedules, now), [schedules, now]);
-  const activeDay = schedules[selectedIdx] || null;
-  const isToday = Boolean(
-    activeDay &&
-      (activeDay.date === todayIso ||
-        (live.todaySchedule && activeDay.date === live.todaySchedule.date))
+  const activeEntry = useMemo(
+    () =>
+      live.entries.find((e) => e.key === selectedKey) ||
+      live.entries.find((e) => e.key === live.defaultDayKey) ||
+      live.entries[0] ||
+      null,
+    [live.entries, live.defaultDayKey, selectedKey]
+  );
+
+  const activeDay = activeEntry?.schedule || null;
+  const isViewingToday = Boolean(
+    activeEntry && live.todayWeekdayKey && activeEntry.key === live.todayWeekdayKey
   );
 
   const sortedSlots = useMemo(
@@ -70,47 +86,52 @@ export function TimetableView({ schedules, loading, unsupported, now }: Timetabl
 
   return (
     <div className="stack-md">
-      {schedules.length > 0 && (
-        <div className="segment-scroll" role="tablist" aria-label="Timetable days">
-          {schedules.map((day, idx) => {
-            const labelDay = formatWeekdayShort(day.day, day.date);
-            const shortDate = formatShortIndianDate(day.date);
-            const active = idx === selectedIdx;
-            const isTodayChip = day.date === todayIso;
+      {live.entries.length > 0 && (
+        <div
+          ref={pillBarRef}
+          className="segment-scroll segment-scroll--padded"
+          role="tablist"
+          aria-label="Timetable days"
+          data-no-swipe="true"
+        >
+          {live.entries.map((entry) => {
+            const active = activeEntry?.key === entry.key;
+            const showDot = entry.isTodayWeekday && !live.isWeekend;
             return (
               <button
-                key={day.date || `${day.day}-${idx}`}
+                key={entry.key}
                 ref={active ? activePillRef : undefined}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                className={`segment-pill day-pill${active ? ' is-active' : ''}`}
-                onClick={() => setSelectedIdx(idx)}
+                className={`segment-pill day-pill day-pill--clean${active ? ' is-active' : ''}`}
+                onClick={() => setSelectedKey(entry.key)}
               >
                 <span className="day-pill__day">
-                  {labelDay}
-                  {isTodayChip ? ' •' : ''}
+                  {entry.label}
+                  {showDot ? ' •' : ''}
                 </span>
-                {shortDate && <span className="day-pill__date">{shortDate}</span>}
               </button>
             );
           })}
         </div>
       )}
 
-      {loading && schedules.length === 0 && (
+      {loading && live.entries.length === 0 && (
         <div className="stack-sm">
-          <GlassCard tone="cyan-cobalt"><div className="skeleton-bar" style={{ width: '70%' }} /></GlassCard>
-          <GlassCard tone="indigo-sky"><div className="skeleton-bar" style={{ width: '60%' }} /></GlassCard>
+          <GlassCard tone="cyan-cobalt">
+            <div className="skeleton-bar" style={{ width: '70%' }} />
+          </GlassCard>
+          <GlassCard tone="indigo-sky">
+            <div className="skeleton-bar" style={{ width: '60%' }} />
+          </GlassCard>
         </div>
       )}
 
-      {activeDay && !live.usesExplicitTimes && isToday && sortedSlots.length > 0 && (
-        <div className="banner-info">
-          <Clock size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: 1 }} />
-          <span>
-            Period numbers are shown in order because this college API did not return bell timings.
-          </span>
+      {live.isOutdatedWeek && live.entries.length > 0 && (
+        <div className="timetable-sync-note">
+          <Info size={14} style={{ flexShrink: 0, opacity: 0.78 }} />
+          <span>Weekly schedule synced from portal</span>
         </div>
       )}
 
@@ -140,11 +161,15 @@ export function TimetableView({ schedules, loading, unsupported, now }: Timetabl
               );
             }
 
-            const startClean = cleanTimeLabel(p.startTime);
-            const endClean = cleanTimeLabel(p.endTime);
-            const hasValidTime = Boolean(startClean && endClean);
-            const isNow = Boolean(isToday && live.nowPeriod?.hour === p.hour && live.usesExplicitTimes);
-            const isNext = Boolean(isToday && live.nextPeriod?.hour === p.hour);
+            const showApiTime = hasValidApiTime(p);
+            const startClean = showApiTime ? cleanTimeLabel(p.startTime) : undefined;
+            const endClean = showApiTime ? cleanTimeLabel(p.endTime) : undefined;
+            const isNow = Boolean(
+              isViewingToday && !live.isCompleted && live.nowPeriod?.hour === p.hour
+            );
+            const isNext = Boolean(
+              isViewingToday && !live.isCompleted && !isNow && live.nextPeriod?.hour === p.hour
+            );
             const substituted = isSubstitutionPeriod(p);
             const tone: CardTone = isNow
               ? 'cyan-cobalt'
@@ -165,7 +190,7 @@ export function TimetableView({ schedules, loading, unsupported, now }: Timetabl
                 <div className="row-between" style={{ alignItems: 'flex-start' }}>
                   <div className="row" style={{ gap: 8 }}>
                     <span className="pill">H{hour}</span>
-                    {hasValidTime && (
+                    {showApiTime && startClean && endClean && (
                       <span className="text-xs secondary">
                         {startClean} – {endClean}
                       </span>

@@ -1,10 +1,18 @@
-import type { CacheEnvelope, Institute, SessionMeta, ThemeMode } from '../types/etlab';
+import type {
+  CacheEnvelope,
+  Institute,
+  PeriodTimingsConfig,
+  SessionMeta,
+  ThemeMode,
+} from '../types/etlab';
+import { DEFAULT_PERIOD_TIMINGS, normalizePeriodTimings } from '../utils/timetable';
 
 const KEYS = {
   NOTICE_ACCEPTED: 'etclient_unofficial_notice_v1',
   THEME: 'etclient_theme_v1',
   APP_LOCK: 'etclient_app_lock_v1',
   HIDE_RECENTS: 'etclient_hide_recents_v1',
+  PERIOD_TIMINGS: 'etclient_period_timings_v1',
   SELECTED_INSTITUTE: 'etclient_selected_institute_v1',
   INSTITUTES_CACHE: 'etclient_institutes_cache_v1',
   SESSION_META: 'etclient_session_meta_v1',
@@ -60,6 +68,22 @@ export const AppPrefs = {
   },
   setHideInRecentsEnabled(enabled: boolean): void {
     safeSet(KEYS.HIDE_RECENTS, enabled ? 'true' : 'false');
+  },
+  getPeriodTimings(): PeriodTimingsConfig {
+    const raw = safeGet(KEYS.PERIOD_TIMINGS);
+    if (!raw) return normalizePeriodTimings(DEFAULT_PERIOD_TIMINGS);
+    try {
+      return normalizePeriodTimings(JSON.parse(raw));
+    } catch {
+      return normalizePeriodTimings(DEFAULT_PERIOD_TIMINGS);
+    }
+  },
+  setPeriodTimings(config: PeriodTimingsConfig): void {
+    safeSet(KEYS.PERIOD_TIMINGS, JSON.stringify(normalizePeriodTimings(config)));
+  },
+  resetPeriodTimings(): PeriodTimingsConfig {
+    safeRemove(KEYS.PERIOD_TIMINGS);
+    return normalizePeriodTimings(DEFAULT_PERIOD_TIMINGS);
   },
   getSelectedInstitute(): Institute | null {
     const raw = safeGet(KEYS.SELECTED_INSTITUTE);

@@ -7,6 +7,7 @@ export type AcademicsSection =
   | 'internals'
   | 'assignments'
   | 'materials'
+  | 'courses'
   | 'surveys'
   | 'exams';
 
@@ -158,6 +159,17 @@ export interface DayTimetable {
   periods: TimetablePeriod[];
   allHoursSuspended?: boolean;
   holidayName?: string;
+}
+
+export interface PeriodTimeRange {
+  start: string; // HH:mm (24h)
+  end: string;   // HH:mm (24h)
+}
+
+export interface PeriodTimingsConfig {
+  periods: Record<number, PeriodTimeRange>;
+  lunch: PeriodTimeRange;
+  showPeriod7?: boolean;
 }
 
 export interface SemesterOption {
